@@ -1,0 +1,1 @@
+APK faylini shu papkaga `talim-nazorati.apk` nomi bilan yuklang. Saytdagi Android yuklab olish tugmasi aynan shu manzilga ulangan.
