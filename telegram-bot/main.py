@@ -85,7 +85,7 @@ async def init_db():
 async def safe_callback_answer(call: CallbackQuery, *args, **kwargs):
     """Ignore expired Telegram callback queries instead of breaking the handler."""
     try:
-        await safe_callback_answer(call, *args, **kwargs)
+        await call.answer(*args, **kwargs)
     except TelegramBadRequest as exc:
         if "query is too old" in str(exc).lower() or "query id is invalid" in str(exc).lower():
             log.debug("Ignoring expired callback query: %s", exc)
