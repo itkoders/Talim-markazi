@@ -500,8 +500,6 @@ async def receive_announcement(message: Message, state: FSMContext):
 
 
 async def receive_broadcast(message: Message, state: FSMContext, bot: Bot):
-
-async def receive_broadcast(message: Message, state: FSMContext, bot: Bot):
     if not is_admin(message.from_user.id):
         return
     async with pool.acquire() as con:
