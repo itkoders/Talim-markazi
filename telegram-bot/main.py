@@ -2,6 +2,7 @@ import asyncio
 import logging
 from html import escape
 import os
+from urllib.parse import quote
 
 import asyncpg
 from aiohttp import web
@@ -37,6 +38,8 @@ class AdminFlow(StatesGroup):
     waiting_announcement = State()
     waiting_broadcast = State()
     waiting_review = State()
+    waiting_share_link = State()
+    waiting_share_text = State()
 
 
 pool: asyncpg.Pool | None = None
@@ -128,6 +131,7 @@ def home_keyboard(admin: bool = False) -> InlineKeyboardMarkup:
     kb.button(text="💬 Yordam markazi", callback_data="help")
     kb.button(text="⭐ Tavsiya / kamchilik yozish", callback_data="review")
     kb.button(text="👥 Foydalanuvchilar fikri", callback_data="reviews")
+    kb.button(text="🔗 Ilovani ulashish", callback_data="share_app")
     if admin:
         kb.button(text="⚙️ Admin panel", callback_data="admin")
     kb.adjust(1, 2, 2, 1, 1)
@@ -154,6 +158,7 @@ def admin_keyboard():
     kb = InlineKeyboardBuilder()
     kb.button(text="📤 APK yuklash / yangilash", callback_data="adm_apk")
     kb.button(text="📝 Ilova tavsifini o‘zgartirish", callback_data="adm_desc")
+    kb.button(text="🔗 Ulashish havolasi va matni", callback_data="adm_share")
     kb.button(text="👋 Start xabarini sozlash", callback_data="adm_startmsg")
     kb.button(text="🖼 Rasm yoki video qo‘shish", callback_data="adm_media")
     kb.button(text="🗑 Galereyadan media o‘chirish", callback_data="adm_media_delete")
@@ -279,6 +284,65 @@ async def download_callback(call: CallbackQuery):
     else:
         await call.message.answer("⚠️ APK hali admin tomonidan joylanmagan.", reply_markup=back_keyboard())
         await call.answer()
+
+
+
+async def share_app_callback(call: CallbackQuery):
+    share_link = (await get_setting("share_link")).strip()
+    share_text = (await get_setting("share_text")).strip()
+    if not share_link:
+        await call.answer("Ilovani ulashish havolasi admin tomonidan hali kiritilmagan.", show_alert=True)
+        return
+    share_url = "https://t.me/share/url?url=" + quote(share_link, safe="") + "&text=" + quote(share_text, safe="")
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📨 Do‘stlarga ulashish", url=share_url)],
+        [InlineKeyboardButton(text="⬅️ Bosh menyu", callback_data="home")]
+    ])
+    await call.message.edit_text(
+        "🔗 <b>TA’LIM NAZORATI ilovasini ulashing!</b>\\n\\n"
+        "📨 Tugmani bosib, ilova havolasini do‘stlaringiz va hamkasblaringizga yuboring.",
+        reply_markup=markup
+    )
+    await call.answer()
+
+
+async def share_settings_start(call: CallbackQuery, state: FSMContext):
+    await ask_state(
+        call, state, AdminFlow.waiting_share_link,
+        "🔗 Ilovaning ulashish havolasini yuboring. Masalan: https://example.com/app yoki https://t.me/kanal. Bekor qilish uchun /cancel."
+    )
+
+
+async def receive_share_link(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    value = (message.text or "").strip()
+    if value == "/cancel":
+        await state.clear()
+        await message.answer("Bekor qilindi.", reply_markup=admin_keyboard())
+        return
+    if not (value.startswith("https://") or value.startswith("http://")):
+        await message.answer("Havola http:// yoki https:// bilan boshlanishi kerak. Qayta yuboring.")
+        return
+    await set_setting("share_link", value[:1000])
+    await state.set_state(AdminFlow.waiting_share_text)
+    await message.answer("✍️ Endi ulashilganda birga yuboriladigan matnni yozing. Bekor qilish uchun /cancel.")
+
+
+async def receive_share_text(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    value = (message.text or "").strip()
+    if value == "/cancel":
+        await state.clear()
+        await message.answer("Matn sozlash bekor qilindi. Havola saqlangan.", reply_markup=admin_keyboard())
+        return
+    if not value:
+        await message.answer("Matn bo‘sh bo‘lmasin. Qayta yuboring.")
+        return
+    await set_setting("share_text", value[:1500])
+    await state.clear()
+    await message.answer("✅ Ulashish havolasi va matni saqlandi!", reply_markup=admin_keyboard())
 
 
 async def features_callback(call: CallbackQuery):
@@ -677,6 +741,7 @@ async def main():
     for data, handler in [
         ("home", home_callback), ("check_sub", check_subscription_callback), ("download", download_callback), ("features", features_callback),
         ("review", review_callback), ("reviews", reviews_callback), ("adm_media_delete", delete_latest_media),
+        ("share_app", share_app_callback), ("adm_share", share_settings_start),
         ("gallery", gallery_callback), ("news", news_callback), ("about", about_callback),
         ("help", help_callback), ("admin", admin_callback), ("adm_apk", apk_start),
         ("adm_desc", description_start), ("adm_startmsg", start_message_start), ("adm_media", media_start),
@@ -699,6 +764,8 @@ async def main():
     dp.message.register(receive_announcement, AdminFlow.waiting_announcement, F.text)
     dp.message.register(broadcast_message, AdminFlow.waiting_broadcast)
     dp.message.register(receive_review, AdminFlow.waiting_review, F.text)
+    dp.message.register(receive_share_link, AdminFlow.waiting_share_link, F.text)
+    dp.message.register(receive_share_text, AdminFlow.waiting_share_text, F.text)
     app = web.Application()
     app.router.add_get("/", health)
     app.router.add_get("/health", health)
