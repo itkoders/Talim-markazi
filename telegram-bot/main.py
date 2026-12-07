@@ -123,18 +123,19 @@ async def set_setting(key: str, value: str):
 
 def home_keyboard(admin: bool = False) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="🟢 📲 Ilovani yuklab olish", callback_data="download")
-    kb.button(text="🔵 ✨ Imkoniyatlar", callback_data="features")
-    kb.button(text="🟣 🖼 Galereya", callback_data="gallery")
-    kb.button(text="🟠 🆕 Yangiliklar", callback_data="news")
-    kb.button(text="🔷 ℹ️ Ilova haqida", callback_data="about")
+    # Asosiy amal alohida, qolgan bo‘limlar esa qulay juftliklarda.
+    kb.button(text="📲 Ilovani yuklab olish", callback_data="download")
+    kb.button(text="✨ Imkoniyatlar", callback_data="features")
+    kb.button(text="🖼 Galereya", callback_data="gallery")
+    kb.button(text="🆕 Yangiliklar", callback_data="news")
+    kb.button(text="ℹ️ Ilova haqida", callback_data="about")
     kb.button(text="💬 Yordam markazi", callback_data="help")
-    kb.button(text="⭐ Tavsiya / kamchilik yozish", callback_data="review")
+    kb.button(text="⭐ Fikr va takliflar", callback_data="review")
     kb.button(text="👥 Foydalanuvchilar fikri", callback_data="reviews")
     kb.button(text="🔗 Ilovani ulashish", callback_data="share_app")
     if admin:
         kb.button(text="⚙️ Admin panel", callback_data="admin")
-    kb.adjust(1, 2, 2, 1, 1)
+    kb.adjust(1, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -156,19 +157,22 @@ def news_admin_keyboard():
 
 def admin_keyboard():
     kb = InlineKeyboardBuilder()
-    kb.button(text="📤 APK yuklash / yangilash", callback_data="adm_apk")
-    kb.button(text="📝 Ilova tavsifini o‘zgartirish", callback_data="adm_desc")
-    kb.button(text="🔗 Ulashish havolasi va matni", callback_data="adm_share")
-    kb.button(text="👋 Start xabarini sozlash", callback_data="adm_startmsg")
-    kb.button(text="🖼 Rasm yoki video qo‘shish", callback_data="adm_media")
-    kb.button(text="🗑 Galereyadan media o‘chirish", callback_data="adm_media_delete")
-    kb.button(text="📰 Yangiliklarni boshqarish", callback_data="adm_news")
+    # Sozlamalar
+    kb.button(text="📦 APK yuklash", callback_data="adm_apk")
+    kb.button(text="📝 Ilova tavsifi", callback_data="adm_desc")
+    kb.button(text="🔗 Ulashish sozlamasi", callback_data="adm_share")
+    kb.button(text="👋 Start xabari", callback_data="adm_startmsg")
+    # Media va kontent
+    kb.button(text="🖼 Media qo‘shish", callback_data="adm_media")
+    kb.button(text="🗑 Media o‘chirish", callback_data="adm_media_delete")
+    kb.button(text="📰 Yangiliklar", callback_data="adm_news")
     kb.button(text="🆘 Yordam username", callback_data="adm_helpuser")
-    kb.button(text="🔒 Majburiy obuna kanali", callback_data="adm_channel")
-    kb.button(text="✉️ Barchaga xabar yuborish", callback_data="adm_broadcast")
+    # Foydalanuvchilar va nazorat
+    kb.button(text="🔒 Majburiy obuna", callback_data="adm_channel")
+    kb.button(text="✉️ Xabar yuborish", callback_data="adm_broadcast")
     kb.button(text="📊 Statistika", callback_data="adm_stats")
     kb.button(text="⬅️ Bosh menyu", callback_data="home")
-    kb.adjust(1)
+    kb.adjust(2, 2, 2, 2, 2, 2)
     return kb.as_markup()
 
 
