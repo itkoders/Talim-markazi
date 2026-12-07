@@ -7,6 +7,7 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -79,6 +80,17 @@ async def init_db():
             "INSERT INTO settings(key,value) VALUES('welcome_text',$1) ON CONFLICT(key) DO NOTHING",
             "🌟 <b>TA’LIM NAZORATI</b>\n\nTa’lim markazingiz ish jarayonlarini zamonaviy boshqarishga yordam beruvchi ilova.\n\nQuyidagi menyudan kerakli bo‘limni tanlang 👇"
         )
+
+
+async def safe_callback_answer(call: CallbackQuery, *args, **kwargs):
+    """Ignore expired Telegram callback queries instead of breaking the handler."""
+    try:
+        await safe_callback_answer(call, *args, **kwargs)
+    except TelegramBadRequest as exc:
+        if "query is too old" in str(exc).lower() or "query id is invalid" in str(exc).lower():
+            log.debug("Ignoring expired callback query: %s", exc)
+        else:
+            raise
 
 
 def is_admin(user_id: int) -> bool:
@@ -545,14 +557,33 @@ async def main():
     await init_db()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
-    dp.message.register(lambda m: start_handler(m, bot), CommandStart())
-    dp.message.register(lambda m: start_handler(m, bot), Command("menu"))
+    async def start_command(message: Message):
+        await start_handler(message, bot)
+
+    async def menu_command(message: Message):
+        await start_handler(message, bot)
+
+    async def admin_news_menu(call: CallbackQuery):
+        if not is_admin(call.from_user.id):
+            await safe_callback_answer(call, "Ruxsat yo‘q.", show_alert=True)
+            return
+        await call.message.edit_text("📰 <b>Yangiliklarni boshqarish</b>", reply_markup=news_admin_keyboard())
+        await safe_callback_answer(call)
+
+    async def apk_notes_message(message: Message, state: FSMContext):
+        await receive_apk_notes(message, state, bot)
+
+    async def broadcast_message(message: Message, state: FSMContext):
+        await receive_broadcast(message, state, bot)
+
+    dp.message.register(start_command, CommandStart())
+    dp.message.register(menu_command, Command("menu"))
     for data, handler in [
         ("home", home_callback), ("check_sub", check_subscription_callback), ("download", download_callback), ("features", features_callback),
         ("gallery", gallery_callback), ("news", news_callback), ("about", about_callback),
         ("help", help_callback), ("admin", admin_callback), ("adm_apk", apk_start),
         ("adm_desc", description_start), ("adm_startmsg", start_message_start), ("adm_media", media_start),
-        ("adm_news", lambda c,s: c.message.edit_text("📰 <b>Yangiliklarni boshqarish</b>", reply_markup=news_admin_keyboard())),
+        ("adm_news", admin_news_menu),
         ("adm_news_edit", edit_latest_news_start), ("adm_news_delete", delete_latest_news),
         ("adm_helpuser", help_username_start), ("adm_channel", channel_start),
         ("adm_announce", announcement_start), ("adm_broadcast", broadcast_start),
@@ -561,7 +592,7 @@ async def main():
         dp.callback_query.register(handler, F.data == data)
     dp.message.register(receive_apk, AdminFlow.waiting_apk, F.document)
     dp.message.register(receive_apk_version, AdminFlow.waiting_apk_version, F.text)
-    dp.message.register(lambda m,s: receive_apk_notes(m,s,bot), AdminFlow.waiting_apk_notes, F.text)
+    dp.message.register(apk_notes_message, AdminFlow.waiting_apk_notes, F.text)
     dp.message.register(receive_description, AdminFlow.waiting_description, F.text)
     dp.message.register(receive_start_message, AdminFlow.waiting_start_message, F.text)
     dp.message.register(receive_help_username, AdminFlow.waiting_help_username, F.text)
@@ -569,7 +600,7 @@ async def main():
     dp.message.register(receive_news_edit, AdminFlow.waiting_news_edit, F.text)
     dp.message.register(receive_media, AdminFlow.waiting_media)
     dp.message.register(receive_announcement, AdminFlow.waiting_announcement, F.text)
-    dp.message.register(lambda m, s: receive_broadcast(m, s, bot), AdminFlow.waiting_broadcast)
+    dp.message.register(broadcast_message, AdminFlow.waiting_broadcast)
     app = web.Application()
     app.router.add_get("/", health)
     app.router.add_get("/health", health)
