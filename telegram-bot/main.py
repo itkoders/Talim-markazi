@@ -264,7 +264,7 @@ async def download_callback(call: CallbackQuery):
     description = await get_setting("description", "Ilova haqida ma’lumot hozircha kiritilmagan.")
     version = release["version"] if release else await get_setting("version", "—")
     await call.message.answer(
-        f"📲 <b>{APP_NAME}</b>\\n\\nℹ️ {description}\\n\\n🔖 Versiya: <code>{version}</code>\\n\\n"
+        f"📲 <b>{APP_NAME}</b>\n\nℹ️ {description}\n\n🔖 Versiya: <code>{version}</code>\n\n"
         "Quyida ilova haqida ma’lumot va media, undan keyin APK fayli yuboriladi."
     )
     if media:
@@ -273,7 +273,7 @@ async def download_callback(call: CallbackQuery):
         else:
             await call.message.answer_video(media["file_id"], caption=media["caption"] or "🎬 Ilova videosi")
     if release:
-        caption = f"📦 <b>{APP_NAME} — APK</b>\\n🔖 Versiya: <code>{release['version']}</code>\\n\\n{release['notes'] or 'Ilovaning so‘nggi versiyasi.'}"
+        caption = f"📦 <b>{APP_NAME} — APK</b>\n🔖 Versiya: <code>{release['version']}</code>\n\n{release['notes'] or 'Ilovaning so‘nggi versiyasi.'}"
         await call.message.answer_document(release["file_id"], caption=caption, reply_markup=back_keyboard())
         await call.answer("✅ Ilova ma’lumoti va APK yuborildi")
     else:
@@ -331,7 +331,7 @@ async def news_callback(call: CallbackQuery):
 async def review_callback(call: CallbackQuery, state: FSMContext):
     await state.set_state(AdminFlow.waiting_review)
     await call.message.answer(
-        "⭐ <b>Ilova haqida fikringiz</b>\\n\\n"
+        "⭐ <b>Ilova haqida fikringiz</b>\n\n"
         "Tavsiyangiz yoki duch kelgan kamchiligingizni yozing. Fikringiz boshqalarga ham ko‘rinadi."
     )
     await call.answer()
@@ -345,12 +345,12 @@ async def reviews_callback(call: CallbackQuery):
     if not rows:
         body = "Hozircha foydalanuvchilar fikr qoldirishmagan."
     else:
-        body = "\\n\\n".join(
-            f"⭐ <b>{escape(r['first_name'] or 'Foydalanuvchi')}</b> · {escape(r['review_type'])}\\n"
-            f"{escape(r['body'])}\\n<code>{r['created_at'].strftime('%d.%m.%Y')}</code>"
+        body = "\n\n".join(
+            f"⭐ <b>{escape(r['first_name'] or 'Foydalanuvchi')}</b> · {escape(r['review_type'])}\n"
+            f"{escape(r['body'])}\n<code>{r['created_at'].strftime('%d.%m.%Y')}</code>"
             for r in rows
         )
-    await call.message.edit_text("👥 <b>Foydalanuvchilar fikrlari</b>\\n\\n" + body, reply_markup=back_keyboard())
+    await call.message.edit_text("👥 <b>Foydalanuvchilar fikrlari</b>\n\n" + body, reply_markup=back_keyboard())
     await call.answer()
 
 
@@ -466,13 +466,13 @@ async def receive_apk_notes(message: Message, state: FSMContext, bot: Bot):
         await con.execute("INSERT INTO settings(key,value) VALUES('version',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value", data["version"])
     async with pool.acquire() as con:
         users = await con.fetch("SELECT telegram_id FROM users")
-        await con.execute("INSERT INTO announcements(text) VALUES($1)", (f"📦 <b>TA’LIM NAZORATI {data['version']} versiyasi chiqdi!</b>\\n{notes or 'Ilova yangilandi. Yangi versiyani yuklab oling.'}",))
+        await con.execute("INSERT INTO announcements(text) VALUES($1)", (f"📦 <b>TA’LIM NAZORATI {data['version']} versiyasi chiqdi!</b>\n{notes or 'Ilova yangilandi. Yangi versiyani yuklab oling.'}",))
     sent = 0
     for user in users:
         try:
             await bot.send_message(
                 user["telegram_id"],
-                f"🔔 <b>Yangi versiya mavjud!</b>\\n📲 TA’LIM NAZORATI — <b>{data['version']}</b>\\n{notes or 'Ilovaning yangi versiyasi tayyor.'}",
+                f"🔔 <b>Yangi versiya mavjud!</b>\n📲 TA’LIM NAZORATI — <b>{data['version']}</b>\n{notes or 'Ilovaning yangi versiyasi tayyor.'}",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="⬇️ Yangilanishni yuklab olish", callback_data="download")]
                 ])
@@ -482,7 +482,7 @@ async def receive_apk_notes(message: Message, state: FSMContext, bot: Bot):
         except Exception:
             pass
     await state.clear()
-    await message.answer(f"✅ APK yangilandi!\\n🔔 Yangilanish xabari {sent} foydalanuvchiga yuborildi.", reply_markup=admin_keyboard())
+    await message.answer(f"✅ APK yangilandi!\n🔔 Yangilanish xabari {sent} foydalanuvchiga yuborildi.", reply_markup=admin_keyboard())
 
 
 async def receive_start_message(message: Message, state: FSMContext):
