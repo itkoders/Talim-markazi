@@ -27,6 +27,7 @@ class AdminFlow(StatesGroup):
     waiting_apk_version = State()
     waiting_apk_notes = State()
     waiting_description = State()
+    waiting_start_message = State()
     waiting_media = State()
     waiting_announcement = State()
     waiting_broadcast = State()
@@ -71,6 +72,10 @@ async def init_db():
         await con.execute(
             "INSERT INTO settings(key,value) VALUES('version','1.0.0') ON CONFLICT(key) DO NOTHING"
         )
+        await con.execute(
+            "INSERT INTO settings(key,value) VALUES('welcome_text',$1) ON CONFLICT(key) DO NOTHING",
+            "🌟 <b>TA’LIM NAZORATI</b>\\n\\nTa’lim markazingiz ish jarayonlarini zamonaviy boshqarishga yordam beruvchi ilova.\\n\\nQuyidagi menyudan kerakli bo‘limni tanlang 👇"
+        )
 
 
 def is_admin(user_id: int) -> bool:
@@ -93,12 +98,12 @@ async def set_setting(key: str, value: str):
 
 def home_keyboard(admin: bool = False) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="📲 Ilovani yuklab olish", callback_data="download")
-    kb.button(text="✨ Ilova imkoniyatlari", callback_data="features")
-    kb.button(text="🖼 Galereya", callback_data="gallery")
-    kb.button(text="🆕 Yangiliklar", callback_data="news")
-    kb.button(text="ℹ️ Ilova haqida", callback_data="about")
-    kb.button(text="💬 Yordam", callback_data="help")
+    kb.button(text="🟢 📲 Ilovani yuklab olish", callback_data="download")
+    kb.button(text="🔵 ✨ Imkoniyatlar", callback_data="features")
+    kb.button(text="🟣 🖼 Galereya", callback_data="gallery")
+    kb.button(text="🟠 🆕 Yangiliklar", callback_data="news")
+    kb.button(text="🔷 ℹ️ Ilova haqida", callback_data="about")
+    kb.button(text="💬 Yordam markazi", callback_data="help")
     if admin:
         kb.button(text="⚙️ Admin panel", callback_data="admin")
     kb.adjust(1, 2, 2, 1, 1)
@@ -115,6 +120,7 @@ def admin_keyboard():
     kb = InlineKeyboardBuilder()
     kb.button(text="📤 APK yuklash / yangilash", callback_data="adm_apk")
     kb.button(text="📝 Ilova tavsifini o‘zgartirish", callback_data="adm_desc")
+    kb.button(text="👋 Start xabarini sozlash", callback_data="adm_startmsg")
     kb.button(text="🖼 Rasm yoki video qo‘shish", callback_data="adm_media")
     kb.button(text="📢 E’lon joylash", callback_data="adm_announce")
     kb.button(text="✉️ Barchaga xabar yuborish", callback_data="adm_broadcast")
@@ -136,11 +142,9 @@ async def register_user(message: Message):
 
 async def send_home(target):
     admin = is_admin(target.from_user.id)
-    body = (
-        f"🌟 <b>{APP_NAME}</b>\n\n"
-        "Ta’lim markazingiz ish jarayonlarini zamonaviy boshqarishga yordam beruvchi ilova.\n\n"
-        "Quyidagi menyudan kerakli bo‘limni tanlang 👇"
-    )
+    body = await get_setting("welcome_text")
+    if not body:
+        body = f"🌟 <b>{APP_NAME}</b>\n\nTa’lim markazingiz ish jarayonlarini zamonaviy boshqarishga yordam beruvchi ilova.\n\nQuyidagi menyudan kerakli bo‘limni tanlang 👇"
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, reply_markup=home_keyboard(admin))
         await target.answer()
@@ -244,6 +248,8 @@ async def apk_start(call, state):
     await ask_state(call, state, AdminFlow.waiting_apk, "📤 APK faylini Document sifatida yuboring.")
 async def description_start(call, state):
     await ask_state(call, state, AdminFlow.waiting_description, "📝 Yangi ilova tavsifini yuboring.")
+async def start_message_start(call, state):
+    await ask_state(call, state, AdminFlow.waiting_start_message, "👋 Yangi /start xabarini yuboring. HTML formatlash mumkin.")
 async def media_start(call, state):
     await ask_state(call, state, AdminFlow.waiting_media, "🖼 Rasm yoki 🎬 videoni yuboring. Caption sifatida izoh yozishingiz mumkin.")
 async def announcement_start(call, state):
@@ -284,6 +290,18 @@ async def receive_apk_notes(message: Message, state: FSMContext):
         await con.execute("INSERT INTO settings(key,value) VALUES('version',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value", data["version"])
     await state.clear()
     await message.answer("✅ APK muvaffaqiyatli yangilandi!", reply_markup=admin_keyboard())
+
+
+async def receive_start_message(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    value = (message.text or "").strip()
+    if not value:
+        await message.answer("Start xabari bo‘sh bo‘lmasin. Matn yuboring.")
+        return
+    await set_setting("welcome_text", value[:4000])
+    await state.clear()
+    await message.answer("✅ /start xabari yangilandi.", reply_markup=admin_keyboard())
 
 
 async def receive_description(message: Message, state: FSMContext):
@@ -368,7 +386,7 @@ async def main():
         ("home", home_callback), ("download", download_callback), ("features", features_callback),
         ("gallery", gallery_callback), ("news", news_callback), ("about", about_callback),
         ("help", help_callback), ("admin", admin_callback), ("adm_apk", apk_start),
-        ("adm_desc", description_start), ("adm_media", media_start),
+        ("adm_desc", description_start), ("adm_startmsg", start_message_start), ("adm_media", media_start),
         ("adm_announce", announcement_start), ("adm_broadcast", broadcast_start),
         ("adm_stats", stats_callback)
     ]:
@@ -377,6 +395,7 @@ async def main():
     dp.message.register(receive_apk_version, AdminFlow.waiting_apk_version, F.text)
     dp.message.register(receive_apk_notes, AdminFlow.waiting_apk_notes, F.text)
     dp.message.register(receive_description, AdminFlow.waiting_description, F.text)
+    dp.message.register(receive_start_message, AdminFlow.waiting_start_message, F.text)
     dp.message.register(receive_media, AdminFlow.waiting_media)
     dp.message.register(receive_announcement, AdminFlow.waiting_announcement, F.text)
     dp.message.register(lambda m, s: receive_broadcast(m, s, bot), AdminFlow.waiting_broadcast)
