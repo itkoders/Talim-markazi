@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from html import escape
 import os
 
 import asyncpg
@@ -215,7 +216,23 @@ async def start_handler(message: Message, bot: Bot):
     if not is_admin(message.from_user.id) and not await user_is_subscribed(bot, message.from_user.id):
         await send_subscription_prompt(message)
         return
-    await send_home(message)
+
+    # Personalize the welcome using the Telegram profile's first name.
+    first_name = escape((message.from_user.first_name or "foydalanuvchi").strip())
+    welcome = await get_setting("welcome_text")
+    if not welcome:
+        welcome = (
+            "🌟 <b>TA’LIM NAZORATI</b>\n\n"
+            "Ta’lim markazingiz ish jarayonlarini zamonaviy boshqarishga yordam beruvchi ilova.\n\n"
+            "Quyidagi menyudan kerakli bo‘limni tanlang 👇"
+        )
+
+    if "{name}" in welcome or "{first_name}" in welcome:
+        body = welcome.replace("{name}", first_name).replace("{first_name}", first_name)
+    else:
+        body = f"👋 Assalomu alaykum, <b>{first_name}</b>!\n\n{welcome}"
+
+    await message.answer(body, reply_markup=home_keyboard(is_admin(message.from_user.id)))
 
 async def home_callback(call: CallbackQuery):
     if not is_admin(call.from_user.id) and not await user_is_subscribed(call.bot, call.from_user.id):
