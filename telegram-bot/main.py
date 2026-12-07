@@ -77,7 +77,7 @@ async def init_db():
         )
         await con.execute(
             "INSERT INTO settings(key,value) VALUES('welcome_text',$1) ON CONFLICT(key) DO NOTHING",
-            "🌟 <b>TA’LIM NAZORATI</b>\\n\\nTa’lim markazingiz ish jarayonlarini zamonaviy boshqarishga yordam beruvchi ilova.\\n\\nQuyidagi menyudan kerakli bo‘limni tanlang 👇"
+            "🌟 <b>TA’LIM NAZORATI</b>\n\nTa’lim markazingiz ish jarayonlarini zamonaviy boshqarishga yordam beruvchi ilova.\n\nQuyidagi menyudan kerakli bo‘limni tanlang 👇"
         )
 
 
@@ -321,7 +321,7 @@ async def announcement_start(call, state):
 async def help_username_start(call, state):
     await ask_state(call, state, AdminFlow.waiting_help_username, "🆘 Yordam uchun Telegram username yuboring (masalan: @itkoders).")
 async def channel_start(call, state):
-    await ask_state(call, state, AdminFlow.waiting_channel, "🔒 Majburiy obuna kanali username yoki ID sini yuboring (masalan: @kanal_nomi). Bot kanalga admin qilib qo‘yilgan bo‘lishi kerak. O‘chirish uchun /off yuboring.")
+    await ask_state(call, state, AdminFlow.waiting_channel, "🔒 Ommaviy kanal username yuboring (masalan: @kanal_nomi). Bot kanalga admin qilib qo‘yilgan bo‘lishi kerak. O‘chirish uchun /off yuboring.")
 async def broadcast_start(call, state):
     await ask_state(call, state, AdminFlow.waiting_broadcast, "✉️ Barcha bot foydalanuvchilariga yuboriladigan xabarni yuboring.")
 
@@ -437,8 +437,11 @@ async def receive_channel(message: Message, state: FSMContext):
         value = ""
     elif value.startswith("https://t.me/"):
         value = "@" + value.rsplit("/", 1)[-1].lstrip("@")
-    elif value and not value.startswith("@") and not value.lstrip("-").isdigit():
+    elif value and not value.startswith("@"):
         value = "@" + value
+    if value and (value == "@" or "/" in value or " " in value):
+        await message.answer("Username noto‘g‘ri. Ommaviy kanal username yuboring, masalan: @kanal_nomi")
+        return
     await set_setting("mandatory_channel", value)
     await state.clear()
     if value:
