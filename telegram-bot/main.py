@@ -588,3 +588,5 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+# Render redeploy recovery: syntax and handler declarations checked after fixing indentation.
