@@ -36,6 +36,7 @@ class AdminFlow(StatesGroup):
     waiting_media = State()
     waiting_announcement = State()
     waiting_broadcast = State()
+    waiting_review = State()
 
 
 pool: asyncpg.Pool | None = None
@@ -68,6 +69,11 @@ async def init_db():
         CREATE TABLE IF NOT EXISTS app_releases (
             id BIGSERIAL PRIMARY KEY, version TEXT NOT NULL, notes TEXT DEFAULT '',
             file_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS app_reviews (
+            id BIGSERIAL PRIMARY KEY, telegram_id BIGINT NOT NULL, first_name TEXT DEFAULT '',
+            review_type TEXT NOT NULL DEFAULT 'Tavsiya', body TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
         """)
         await con.execute(
@@ -120,6 +126,8 @@ def home_keyboard(admin: bool = False) -> InlineKeyboardMarkup:
     kb.button(text="🟠 🆕 Yangiliklar", callback_data="news")
     kb.button(text="🔷 ℹ️ Ilova haqida", callback_data="about")
     kb.button(text="💬 Yordam markazi", callback_data="help")
+    kb.button(text="⭐ Tavsiya / kamchilik yozish", callback_data="review")
+    kb.button(text="👥 Foydalanuvchilar fikri", callback_data="reviews")
     if admin:
         kb.button(text="⚙️ Admin panel", callback_data="admin")
     kb.adjust(1, 2, 2, 1, 1)
@@ -148,6 +156,7 @@ def admin_keyboard():
     kb.button(text="📝 Ilova tavsifini o‘zgartirish", callback_data="adm_desc")
     kb.button(text="👋 Start xabarini sozlash", callback_data="adm_startmsg")
     kb.button(text="🖼 Rasm yoki video qo‘shish", callback_data="adm_media")
+    kb.button(text="🗑 Galereyadan media o‘chirish", callback_data="adm_media_delete")
     kb.button(text="📰 Yangiliklarni boshqarish", callback_data="adm_news")
     kb.button(text="🆘 Yordam username", callback_data="adm_helpuser")
     kb.button(text="🔒 Majburiy obuna kanali", callback_data="adm_channel")
@@ -251,12 +260,25 @@ async def check_subscription_callback(call: CallbackQuery):
 async def download_callback(call: CallbackQuery):
     async with pool.acquire() as con:
         release = await con.fetchrow("SELECT version,notes,file_id FROM app_releases ORDER BY id DESC LIMIT 1")
-    if not release:
-        await call.answer("APK hali admin tomonidan joylanmagan.", show_alert=True)
-        return
-    caption = f"📲 <b>{APP_NAME}</b>\n🔖 Versiya: <code>{release['version']}</code>\n\n{release['notes'] or 'Ilovaning so‘nggi versiyasi.'}"
-    await call.message.answer_document(release["file_id"], caption=caption, reply_markup=back_keyboard())
-    await call.answer("APK yuborildi")
+        media = await con.fetchrow("SELECT file_id,media_type,caption FROM app_media ORDER BY id DESC LIMIT 1")
+    description = await get_setting("description", "Ilova haqida ma’lumot hozircha kiritilmagan.")
+    version = release["version"] if release else await get_setting("version", "—")
+    await call.message.answer(
+        f"📲 <b>{APP_NAME}</b>\\n\\nℹ️ {description}\\n\\n🔖 Versiya: <code>{version}</code>\\n\\n"
+        "Quyida ilova haqida ma’lumot va media, undan keyin APK fayli yuboriladi."
+    )
+    if media:
+        if media["media_type"] == "photo":
+            await call.message.answer_photo(media["file_id"], caption=media["caption"] or "🖼 Ilova ko‘rinishi")
+        else:
+            await call.message.answer_video(media["file_id"], caption=media["caption"] or "🎬 Ilova videosi")
+    if release:
+        caption = f"📦 <b>{APP_NAME} — APK</b>\\n🔖 Versiya: <code>{release['version']}</code>\\n\\n{release['notes'] or 'Ilovaning so‘nggi versiyasi.'}"
+        await call.message.answer_document(release["file_id"], caption=caption, reply_markup=back_keyboard())
+        await call.answer("✅ Ilova ma’lumoti va APK yuborildi")
+    else:
+        await call.message.answer("⚠️ APK hali admin tomonidan joylanmagan.", reply_markup=back_keyboard())
+        await call.answer()
 
 
 async def features_callback(call: CallbackQuery):
@@ -304,6 +326,63 @@ async def news_callback(call: CallbackQuery):
     body = "\n\n".join(f"📌 <b>{r['created_at'].strftime('%d.%m.%Y')}</b>\n{r['text']}" for r in rows)
     await call.message.edit_text(f"🆕 <b>Yangiliklar</b>\n\n{body or 'Hozircha yangiliklar yo‘q.'}", reply_markup=back_keyboard())
     await call.answer()
+
+
+async def review_callback(call: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminFlow.waiting_review)
+    await call.message.answer(
+        "⭐ <b>Ilova haqida fikringiz</b>\\n\\n"
+        "Tavsiyangiz yoki duch kelgan kamchiligingizni yozing. Fikringiz boshqalarga ham ko‘rinadi."
+    )
+    await call.answer()
+
+
+async def reviews_callback(call: CallbackQuery):
+    async with pool.acquire() as con:
+        rows = await con.fetch(
+            "SELECT first_name,review_type,body,created_at FROM app_reviews ORDER BY id DESC LIMIT 10"
+        )
+    if not rows:
+        body = "Hozircha foydalanuvchilar fikr qoldirishmagan."
+    else:
+        body = "\\n\\n".join(
+            f"⭐ <b>{escape(r['first_name'] or 'Foydalanuvchi')}</b> · {escape(r['review_type'])}\\n"
+            f"{escape(r['body'])}\\n<code>{r['created_at'].strftime('%d.%m.%Y')}</code>"
+            for r in rows
+        )
+    await call.message.edit_text("👥 <b>Foydalanuvchilar fikrlari</b>\\n\\n" + body, reply_markup=back_keyboard())
+    await call.answer()
+
+
+async def receive_review(message: Message, state: FSMContext):
+    body = (message.text or "").strip()
+    if not body:
+        await message.answer("Iltimos, fikringizni matn ko‘rinishida yuboring.")
+        return
+    if len(body) > 1500:
+        await message.answer("Fikr 1500 belgidan oshmasin. Qisqartirib yuboring.")
+        return
+    kind = "Kamchilik" if any(x in body.lower() for x in ("xato", "ishlam", "muammo", "kamchilik", "qotib", "sekin")) else "Tavsiya / fikr"
+    async with pool.acquire() as con:
+        await con.execute(
+            "INSERT INTO app_reviews(telegram_id,first_name,review_type,body) VALUES($1,$2,$3,$4)",
+            message.from_user.id, message.from_user.first_name or "Foydalanuvchi", kind, body
+        )
+    await state.clear()
+    await message.answer("✅ Fikringiz saqlandi. Rahmat!", reply_markup=home_keyboard(is_admin(message.from_user.id)))
+
+
+async def delete_latest_media(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        await call.answer("Ruxsat yo‘q.", show_alert=True)
+        return
+    async with pool.acquire() as con:
+        row = await con.fetchrow("DELETE FROM app_media WHERE id=(SELECT id FROM app_media ORDER BY id DESC LIMIT 1) RETURNING id")
+    if row:
+        await call.answer("🗑 Oxirgi rasm/video o‘chirildi.")
+    else:
+        await call.answer("Galereyada media topilmadi.", show_alert=True)
+    await call.message.edit_text("⚙️ <b>Admin panel</b>", reply_markup=admin_keyboard())
 
 
 async def help_callback(call: CallbackQuery):
@@ -597,6 +676,7 @@ async def main():
     dp.message.register(menu_command, Command("menu"))
     for data, handler in [
         ("home", home_callback), ("check_sub", check_subscription_callback), ("download", download_callback), ("features", features_callback),
+        ("review", review_callback), ("reviews", reviews_callback), ("adm_media_delete", delete_latest_media),
         ("gallery", gallery_callback), ("news", news_callback), ("about", about_callback),
         ("help", help_callback), ("admin", admin_callback), ("adm_apk", apk_start),
         ("adm_desc", description_start), ("adm_startmsg", start_message_start), ("adm_media", media_start),
@@ -618,6 +698,7 @@ async def main():
     dp.message.register(receive_media, AdminFlow.waiting_media)
     dp.message.register(receive_announcement, AdminFlow.waiting_announcement, F.text)
     dp.message.register(broadcast_message, AdminFlow.waiting_broadcast)
+    dp.message.register(receive_review, AdminFlow.waiting_review, F.text)
     app = web.Application()
     app.router.add_get("/", health)
     app.router.add_get("/health", health)
