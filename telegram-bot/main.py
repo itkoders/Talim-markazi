@@ -347,7 +347,7 @@ async def receive_apk_version(message: Message, state: FSMContext):
     await state.set_state(AdminFlow.waiting_apk_notes)
 
 
-async def receive_apk_notes(message: Message, state: FSMContext):
+async def receive_apk_notes(message: Message, state: FSMContext, bot: Bot):
     data = await state.get_data()
     if not data.get("file_id") or not data.get("version"):
         await message.answer("Avval APK fayli va versiyasini yuboring.")
@@ -356,8 +356,25 @@ async def receive_apk_notes(message: Message, state: FSMContext):
     async with pool.acquire() as con:
         await con.execute("INSERT INTO app_releases(version,notes,file_id) VALUES($1,$2,$3)", data["version"], notes, data["file_id"])
         await con.execute("INSERT INTO settings(key,value) VALUES('version',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value", data["version"])
+    async with pool.acquire() as con:
+        users = await con.fetch("SELECT telegram_id FROM users")
+        await con.execute("INSERT INTO announcements(text) VALUES($1)", (f"📦 <b>TA’LIM NAZORATI {data['version']} versiyasi chiqdi!</b>\\n{notes or 'Ilova yangilandi. Yangi versiyani yuklab oling.'}",))
+    sent = 0
+    for user in users:
+        try:
+            await bot.send_message(
+                user["telegram_id"],
+                f"🔔 <b>Yangi versiya mavjud!</b>\\n📲 TA’LIM NAZORATI — <b>{data['version']}</b>\\n{notes or 'Ilovaning yangi versiyasi tayyor.'}",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="⬇️ Yangilanishni yuklab olish", callback_data="download")]
+                ])
+            )
+            sent += 1
+            await asyncio.sleep(0.05)
+        except Exception:
+            pass
     await state.clear()
-    await message.answer("✅ APK muvaffaqiyatli yangilandi!", reply_markup=admin_keyboard())
+    await message.answer(f"✅ APK yangilandi!\\n🔔 Yangilanish xabari {sent} foydalanuvchiga yuborildi.", reply_markup=admin_keyboard())
 
 
 async def receive_start_message(message: Message, state: FSMContext):
@@ -543,7 +560,7 @@ async def main():
         dp.callback_query.register(handler, F.data == data)
     dp.message.register(receive_apk, AdminFlow.waiting_apk, F.document)
     dp.message.register(receive_apk_version, AdminFlow.waiting_apk_version, F.text)
-    dp.message.register(receive_apk_notes, AdminFlow.waiting_apk_notes, F.text)
+    dp.message.register(lambda m,s: receive_apk_notes(m,s,bot), AdminFlow.waiting_apk_notes, F.text)
     dp.message.register(receive_description, AdminFlow.waiting_description, F.text)
     dp.message.register(receive_start_message, AdminFlow.waiting_start_message, F.text)
     dp.message.register(receive_help_username, AdminFlow.waiting_help_username, F.text)
