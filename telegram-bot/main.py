@@ -28,6 +28,9 @@ class AdminFlow(StatesGroup):
     waiting_apk_notes = State()
     waiting_description = State()
     waiting_start_message = State()
+    waiting_help_username = State()
+    waiting_channel = State()
+    waiting_news_edit = State()
     waiting_media = State()
     waiting_announcement = State()
     waiting_broadcast = State()
@@ -116,13 +119,25 @@ def back_keyboard():
     ])
 
 
+def news_admin_keyboard():
+    kb = InlineKeyboardBuilder()
+    kb.button(text="➕ Yangi yangilik qo‘shish", callback_data="adm_announce")
+    kb.button(text="✏️ Oxirgi yangilikni tahrirlash", callback_data="adm_news_edit")
+    kb.button(text="🗑 Oxirgi yangilikni o‘chirish", callback_data="adm_news_delete")
+    kb.button(text="⬅️ Admin panel", callback_data="admin")
+    kb.adjust(1)
+    return kb.as_markup()
+
+
 def admin_keyboard():
     kb = InlineKeyboardBuilder()
     kb.button(text="📤 APK yuklash / yangilash", callback_data="adm_apk")
     kb.button(text="📝 Ilova tavsifini o‘zgartirish", callback_data="adm_desc")
     kb.button(text="👋 Start xabarini sozlash", callback_data="adm_startmsg")
     kb.button(text="🖼 Rasm yoki video qo‘shish", callback_data="adm_media")
-    kb.button(text="📢 E’lon joylash", callback_data="adm_announce")
+    kb.button(text="📰 Yangiliklarni boshqarish", callback_data="adm_news")
+    kb.button(text="🆘 Yordam username", callback_data="adm_helpuser")
+    kb.button(text="🔒 Majburiy obuna kanali", callback_data="adm_channel")
     kb.button(text="✉️ Barchaga xabar yuborish", callback_data="adm_broadcast")
     kb.button(text="📊 Statistika", callback_data="adm_stats")
     kb.button(text="⬅️ Bosh menyu", callback_data="home")
@@ -140,6 +155,37 @@ async def register_user(message: Message):
         """, u.id, u.username, u.first_name)
 
 
+def subscription_keyboard(channel: str):
+    username = channel.strip().lstrip("@")
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📢 Kanalga obuna bo‘lish", url=f"https://t.me/{username}")],
+        [InlineKeyboardButton(text="✅ Obunani tekshirish", callback_data="check_sub")]
+    ])
+
+
+async def user_is_subscribed(bot: Bot, user_id: int) -> bool:
+    channel = await get_setting("mandatory_channel")
+    if not channel:
+        return True
+    try:
+        member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
+        return member.status in ("member", "administrator", "creator")
+    except Exception as exc:
+        log.warning("Subscription check failed for %s: %s", user_id, exc)
+        return False
+
+
+async def send_subscription_prompt(target):
+    channel = await get_setting("mandatory_channel")
+    body = "🔒 <b>Botdan foydalanish uchun kanalimizga obuna bo‘ling.</b>\n\nObuna bo‘lgach, «Obunani tekshirish» tugmasini bosing."
+    markup = subscription_keyboard(channel)
+    if isinstance(target, CallbackQuery):
+        await target.message.edit_text(body, reply_markup=markup)
+        await target.answer()
+    else:
+        await target.answer(body, reply_markup=markup)
+
+
 async def send_home(target):
     admin = is_admin(target.from_user.id)
     body = await get_setting("welcome_text")
@@ -152,14 +198,26 @@ async def send_home(target):
         await target.answer(body, reply_markup=home_keyboard(admin))
 
 
-async def start_handler(message: Message):
+async def start_handler(message: Message, bot: Bot):
     await register_user(message)
+    if not is_admin(message.from_user.id) and not await user_is_subscribed(bot, message.from_user.id):
+        await send_subscription_prompt(message)
+        return
     await send_home(message)
 
-
 async def home_callback(call: CallbackQuery):
+    if not is_admin(call.from_user.id) and not await user_is_subscribed(call.bot, call.from_user.id):
+        await send_subscription_prompt(call)
+        return
     await send_home(call)
 
+
+async def check_subscription_callback(call: CallbackQuery):
+    if await user_is_subscribed(call.bot, call.from_user.id):
+        await send_home(call)
+        await call.answer("✅ Obuna tasdiqlandi!")
+    else:
+        await call.answer("Kanalga obuna bo‘ling, so‘ng qayta tekshiring.", show_alert=True)
 
 async def download_callback(call: CallbackQuery):
     async with pool.acquire() as con:
@@ -220,12 +278,18 @@ async def news_callback(call: CallbackQuery):
 
 
 async def help_callback(call: CallbackQuery):
-    await call.message.edit_text(
-        "💬 <b>Yordam</b>\n\nSavolingizni bot adminiga yuborish uchun admin bilan bog‘laning.",
-        reply_markup=back_keyboard()
-    )
+    username = (await get_setting("help_username")).strip().lstrip("@")
+    if username:
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="💬 Admin bilan bog‘lanish", url=f"https://t.me/{username}")],
+            [InlineKeyboardButton(text="⬅️ Bosh menyu", callback_data="home")]
+        ])
+        body = f"💬 <b>Yordam markazi</b>\n\nSavolingiz bo‘lsa, yordam administratoriga yozing: @{username}"
+    else:
+        markup = back_keyboard()
+        body = "💬 <b>Yordam markazi</b>\n\nYordam uchun admin hali Telegram username kiritmagan."
+    await call.message.edit_text(body, reply_markup=markup)
     await call.answer()
-
 
 async def admin_callback(call: CallbackQuery):
     if not is_admin(call.from_user.id):
@@ -253,7 +317,11 @@ async def start_message_start(call, state):
 async def media_start(call, state):
     await ask_state(call, state, AdminFlow.waiting_media, "🖼 Rasm yoki 🎬 videoni yuboring. Caption sifatida izoh yozishingiz mumkin.")
 async def announcement_start(call, state):
-    await ask_state(call, state, AdminFlow.waiting_announcement, "📢 E’lon matnini yuboring.")
+    await ask_state(call, state, AdminFlow.waiting_announcement, "📢 Yangilik matnini yuboring.")
+async def help_username_start(call, state):
+    await ask_state(call, state, AdminFlow.waiting_help_username, "🆘 Yordam uchun Telegram username yuboring (masalan: @itkoders).")
+async def channel_start(call, state):
+    await ask_state(call, state, AdminFlow.waiting_channel, "🔒 Majburiy obuna kanali username yoki ID sini yuboring (masalan: @kanal_nomi). Bot kanalga admin qilib qo‘yilgan bo‘lishi kerak. O‘chirish uchun /off yuboring.")
 async def broadcast_start(call, state):
     await ask_state(call, state, AdminFlow.waiting_broadcast, "✉️ Barcha bot foydalanuvchilariga yuboriladigan xabarni yuboring.")
 
@@ -328,14 +396,93 @@ async def receive_media(message: Message, state: FSMContext):
     await message.answer("✅ Galereyaga qo‘shildi.", reply_markup=admin_keyboard())
 
 
+async def receive_help_username(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    value = (message.text or "").strip()
+    if value.startswith("https://t.me/"):
+        value = "@" + value.rsplit("/", 1)[-1].lstrip("@")
+    if value and not value.startswith("@"):
+        value = "@" + value
+    if value == "@":
+        await message.answer("Username noto‘g‘ri. Masalan: @itkoders")
+        return
+    await set_setting("help_username", value)
+    await state.clear()
+    await message.answer(f"✅ Yordam username saqlandi: {value or '—'}", reply_markup=admin_keyboard())
+
+
+async def receive_channel(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    value = (message.text or "").strip()
+    if value.lower() == "/off":
+        value = ""
+    elif value.startswith("https://t.me/"):
+        value = "@" + value.rsplit("/", 1)[-1].lstrip("@")
+    elif value and not value.startswith("@") and not value.lstrip("-").isdigit():
+        value = "@" + value
+    await set_setting("mandatory_channel", value)
+    await state.clear()
+    if value:
+        await message.answer(f"✅ Majburiy obuna kanali saqlandi: {value}\nBotni kanalga administrator qiling, aks holda obuna tekshiruvi ishlamaydi.", reply_markup=admin_keyboard())
+    else:
+        await message.answer("✅ Majburiy obuna o‘chirildi.", reply_markup=admin_keyboard())
+
+
+async def edit_latest_news_start(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        await call.answer("Ruxsat yo‘q.", show_alert=True)
+        return
+    async with pool.acquire() as con:
+        latest = await con.fetchrow("SELECT id FROM announcements ORDER BY id DESC LIMIT 1")
+    if not latest:
+        await call.answer("Hali yangilik yo‘q.", show_alert=True)
+        return
+    await state.update_data(news_id=latest["id"])
+    await state.set_state(AdminFlow.waiting_news_edit)
+    await call.message.answer("✏️ Oxirgi yangilikning yangi matnini yuboring.")
+    await call.answer()
+
+
+async def delete_latest_news(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        await call.answer("Ruxsat yo‘q.", show_alert=True)
+        return
+    async with pool.acquire() as con:
+        result = await con.execute("DELETE FROM announcements WHERE id=(SELECT id FROM announcements ORDER BY id DESC LIMIT 1)")
+    if result.endswith("0"):
+        await call.answer("O‘chirish uchun yangilik topilmadi.", show_alert=True)
+    else:
+        await call.answer("Oxirgi yangilik o‘chirildi.")
+    await call.message.edit_text("📰 <b>Yangiliklarni boshqarish</b>", reply_markup=news_admin_keyboard())
+
+
+async def receive_news_edit(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    data = await state.get_data()
+    news_id = data.get("news_id")
+    value = (message.text or "").strip()
+    if not news_id or not value:
+        await message.answer("Yangilik matni bo‘sh bo‘lmasin.")
+        return
+    async with pool.acquire() as con:
+        await con.execute("UPDATE announcements SET text=$1 WHERE id=$2", value, news_id)
+    await state.clear()
+    await message.answer("✅ Yangilik tahrirlandi.", reply_markup=admin_keyboard())
+
+
 async def receive_announcement(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id):
         return
     async with pool.acquire() as con:
         await con.execute("INSERT INTO announcements(text) VALUES($1)", (message.text or "").strip())
     await state.clear()
-    await message.answer("✅ E’lon joylandi.", reply_markup=admin_keyboard())
+    await message.answer("✅ Yangilik joylandi.", reply_markup=admin_keyboard())
 
+
+async def receive_broadcast(message: Message, state: FSMContext, bot: Bot):
 
 async def receive_broadcast(message: Message, state: FSMContext, bot: Bot):
     if not is_admin(message.from_user.id):
@@ -380,13 +527,16 @@ async def main():
     await init_db()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
-    dp.message.register(start_handler, CommandStart())
-    dp.message.register(start_handler, Command("menu"))
+    dp.message.register(lambda m: start_handler(m, bot), CommandStart())
+    dp.message.register(lambda m: start_handler(m, bot), Command("menu"))
     for data, handler in [
-        ("home", home_callback), ("download", download_callback), ("features", features_callback),
+        ("home", home_callback), ("check_sub", check_subscription_callback), ("download", download_callback), ("features", features_callback),
         ("gallery", gallery_callback), ("news", news_callback), ("about", about_callback),
         ("help", help_callback), ("admin", admin_callback), ("adm_apk", apk_start),
         ("adm_desc", description_start), ("adm_startmsg", start_message_start), ("adm_media", media_start),
+        ("adm_news", lambda c,s: c.message.edit_text("📰 <b>Yangiliklarni boshqarish</b>", reply_markup=news_admin_keyboard())),
+        ("adm_news_edit", edit_latest_news_start), ("adm_news_delete", delete_latest_news),
+        ("adm_helpuser", help_username_start), ("adm_channel", channel_start),
         ("adm_announce", announcement_start), ("adm_broadcast", broadcast_start),
         ("adm_stats", stats_callback)
     ]:
@@ -396,6 +546,9 @@ async def main():
     dp.message.register(receive_apk_notes, AdminFlow.waiting_apk_notes, F.text)
     dp.message.register(receive_description, AdminFlow.waiting_description, F.text)
     dp.message.register(receive_start_message, AdminFlow.waiting_start_message, F.text)
+    dp.message.register(receive_help_username, AdminFlow.waiting_help_username, F.text)
+    dp.message.register(receive_channel, AdminFlow.waiting_channel, F.text)
+    dp.message.register(receive_news_edit, AdminFlow.waiting_news_edit, F.text)
     dp.message.register(receive_media, AdminFlow.waiting_media)
     dp.message.register(receive_announcement, AdminFlow.waiting_announcement, F.text)
     dp.message.register(lambda m, s: receive_broadcast(m, s, bot), AdminFlow.waiting_broadcast)
